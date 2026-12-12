@@ -1,11 +1,16 @@
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QFile>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPalette>
 #include <QPixmap>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QSettings>
+#include <QStyle>
 #include <QTextCursor>
 #include <QTextEdit>
 #include <QTemporaryDir>
@@ -18,6 +23,7 @@
 #include <io.h>
 #endif
 
+#include "editor/editorwidget.h"
 #include "files/filemanager.h"
 #include "ui/findreplacedialog.h"
 #include "ui/mainwindow.h"
@@ -185,11 +191,115 @@ int runSelfTest()
               QStringLiteral("поиск: регистр учитывается, «Не найдено» показано"));
     }
 
+    // --- v1.1: экспорт в PDF через FileManager ---
+    {
+        QTextEdit source;
+        source.setPlainText(QString::fromUtf8("Экспорт в PDF — проверка FileManager."));
+
+        const QString pdfPath = dir.filePath(QStringLiteral("export_no_ext"));
+        QString pdfError;
+        const QString targetPath = fileManager.exportPdf(source.document(), pdfPath, &pdfError);
+        check(!targetPath.isEmpty() && targetPath.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive),
+              QStringLiteral("pdf: расширение .pdf добавлено автоматически"));
+
+        const QByteArray pdfBytes = readBytes(targetPath);
+        check(pdfBytes.left(5) == QByteArray("%PDF-"),
+              QStringLiteral("pdf: файл начинается с заголовка %PDF"));
+
+        // QPdfDocument в этой сборке Qt отсутствует — считаем страницы прямым
+        // поиском объектов «/Type /Page» (без «/Type /Pages»).
+        int pageCount = 0;
+        int pos = 0;
+        while ((pos = pdfBytes.indexOf("/Type /Page", pos)) != -1) {
+            const int next = pos + sizeof("/Type /Page") - 1;
+            if (next >= pdfBytes.size() || pdfBytes.at(next) != 's')
+                ++pageCount;
+            pos = next;
+        }
+        check(pageCount == 1, QStringLiteral("pdf: документ содержит одну страницу"));
+    }
+
+    // --- v1.1: тёмная тема на стиле Fusion и возврат к родному стилю ---
+    {
+        QSettings settings;
+        const bool savedDark = settings.value(QStringLiteral("view/darkTheme"), false).toBool();
+        const QString initialStyle = QApplication::style()->objectName();
+
+        MainWindow window;
+        QAction *themeAction = nullptr;
+        for (QAction *action : window.findChildren<QAction *>()) {
+            if (action->text() == QStringLiteral("Тёмная тема")) {
+                themeAction = action;
+                break;
+            }
+        }
+        check(themeAction != nullptr, QStringLiteral("тема: действие «Тёмная тема» найдено"));
+
+        if (themeAction && themeAction->isChecked())
+            themeAction->trigger(); // нормализация в светлое состояние
+
+        themeAction->trigger(); // -> dark
+        check(QApplication::style()->objectName() == QLatin1String("fusion"),
+              QStringLiteral("тема: тёмная тема включает стиль Fusion"));
+        check(QApplication::palette().window().color() == QColor(53, 53, 53),
+              QStringLiteral("тема: палитра Window = 53/53/53"));
+
+        themeAction->trigger(); // -> light
+        check(QApplication::style()->objectName() == initialStyle,
+              QStringLiteral("тема: светлый режим восстанавливает исходный стиль"));
+        check(QApplication::palette().window().color() != QColor(53, 53, 53),
+              QStringLiteral("тема: тёмная палитра снята"));
+
+        if (themeAction->isChecked() != savedDark)
+            themeAction->trigger();
+        settings.setValue(QStringLiteral("view/darkTheme"), savedDark);
+        settings.sync();
+    }
+
+    // --- v1.1: горячие клавиши зума Ctrl+= / Ctrl+Plus, Ctrl+-, Ctrl+0 ---
+    {
+        MainWindow window;
+        EditorWidget *editor = window.findChild<EditorWidget *>();
+        check(editor != nullptr, QStringLiteral("зум: редактор найден"));
+
+        auto findAction = [&window](const QString &text) -> QAction * {
+            for (QAction *action : window.findChildren<QAction *>()) {
+                if (action->text() == text)
+                    return action;
+            }
+            return nullptr;
+        };
+
+        QAction *zoomIn = findAction(QStringLiteral("Увеличить"));
+        QAction *zoomOut = findAction(QStringLiteral("Уменьшить"));
+        QAction *zoomReset = findAction(QStringLiteral("Сбросить масштаб"));
+        check(zoomIn && zoomOut && zoomReset, QStringLiteral("зум: действия найдены"));
+
+        check(zoomIn->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_Equal))
+                  && zoomIn->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_Plus)),
+              QStringLiteral("хоткеи: «Увеличить» = Ctrl+= / Ctrl+Plus"));
+        check(zoomOut->shortcuts().size() == 1
+                  && zoomOut->shortcuts().at(0) == QKeySequence(Qt::CTRL | Qt::Key_Minus),
+              QStringLiteral("хоткеи: «Уменьшить» = Ctrl+-"));
+        check(zoomReset->shortcuts().size() == 1
+                  && zoomReset->shortcuts().at(0) == QKeySequence(Qt::CTRL | Qt::Key_0),
+              QStringLiteral("хоткеи: «Сбросить масштаб» = Ctrl+0"));
+
+        check(editor->zoomPercent() == 100, QStringLiteral("зум: стартовый масштаб 100%"));
+        zoomIn->trigger();
+        check(editor->zoomPercent() == 110, QStringLiteral("зум: увеличение до 110%"));
+        zoomOut->trigger();
+        zoomOut->trigger();
+        check(editor->zoomPercent() == 90, QStringLiteral("зум: уменьшение до 90%"));
+        zoomReset->trigger();
+        check(editor->zoomPercent() == 100, QStringLiteral("зум: сброс до 100%"));
+    }
+
     printf(failures == 0 ? "SELF-TEST PASSED\n" : "SELF-TEST FAILED (%d)\n", failures);
     return failures == 0 ? 0 : 1;
 }
 
-int runScreenshot(const QString &path)
+int runScreenshot(const QString &path, bool dark)
 {
     MainWindow window;
     window.resize(1024, 768);
@@ -203,11 +313,29 @@ int runScreenshot(const QString &path)
         editor->document()->setModified(false);
     }
 
+    // Принудительно приводим тему к запрошенному состоянию (независимо от
+    // сохранённой настройки view/darkTheme) и запоминаем исходное значение,
+    // чтобы восстановить его после съёмки.
+    QSettings settings;
+    const bool savedDark = settings.value(QStringLiteral("view/darkTheme"), false).toBool();
+    for (QAction *action : window.findChildren<QAction *>()) {
+        if (action->text() == QStringLiteral("Тёмная тема")) {
+            if (action->isChecked() != dark)
+                action->trigger();
+            break;
+        }
+    }
+
     window.show();
 
-    QTimer::singleShot(400, [&window, path]() {
+    QTimer::singleShot(400, [&window, path, savedDark]() {
         const QPixmap image = window.grab();
         const bool saved = image.save(path);
+
+        QSettings restore;
+        restore.setValue(QStringLiteral("view/darkTheme"), savedDark);
+        restore.sync();
+
         printf(saved ? "SCREENSHOT SAVED: %s\n" : "SCREENSHOT FAILED: %s\n",
                qUtf8Printable(path));
         QApplication::exit(saved ? 0 : 1);
@@ -236,10 +364,11 @@ int main(int argc, char *argv[])
     const int screenshotIndex = args.indexOf(QStringLiteral("--screenshot"));
     if (screenshotIndex >= 0) {
         if (screenshotIndex + 1 >= args.size()) {
-            printf("usage: text_editor --screenshot <path.png>\n");
+            printf("usage: text_editor --screenshot <path.png> [--dark]\n");
             return 2;
         }
-        return runScreenshot(args.at(screenshotIndex + 1));
+        return runScreenshot(args.at(screenshotIndex + 1),
+                             args.contains(QStringLiteral("--dark")));
     }
 
     MainWindow window;

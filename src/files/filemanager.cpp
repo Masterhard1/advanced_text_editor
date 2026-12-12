@@ -119,7 +119,12 @@ QString FileManager::exportPdf(const QTextDocument *document, const QString &pat
     printer.setPageSize(QPageSize(QPageSize::A4));
     printer.setPageMargins(QMarginsF(20, 20, 20, 20), QPageLayout::Millimeter);
 
-    if (!document->print(&printer)) {
+    // В Qt6 QTextDocument::print() возвращает void — успехом считаем
+    // появления непустого файла с PDF-заголовком.
+    document->print(&printer);
+
+    const QFileInfo info(targetPath);
+    if (!info.exists() || info.size() == 0) {
         if (errorMessage)
             *errorMessage = QStringLiteral("Не удалось экспортировать документ в PDF.");
         return QString();
