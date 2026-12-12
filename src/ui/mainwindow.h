@@ -2,6 +2,7 @@
 
 #include <QMainWindow>
 #include <QString>
+#include <QStringList>
 
 #include "files/filemanager.h"
 #include "validation/documentvalidator.h"
@@ -11,6 +12,7 @@ class QActionGroup;
 class QFontComboBox;
 class QSpinBox;
 class QLabel;
+class QMenu;
 class EditorWidget;
 class FindReplaceDialog;
 class FormatController;
@@ -34,6 +36,12 @@ private slots:
     void onExit();
     void onFindReplace();
     void onModificationChanged(bool modified);
+    void onZoomChanged(int percent);
+    void updateWordCount();
+    void onExportPdf();
+    void onOpenRecent();
+    void onClearRecentFiles();
+    void onThemeToggled(bool dark);
 
 private:
     void createActions();
@@ -44,6 +52,15 @@ private:
     bool confirmUnsavedChanges();
     void updateTitle();
     void updateFormatLabel();
+    void updateZoomLabel(int percent);
+
+    void loadSettings();
+    void saveSettings();
+    void addRecentFile(const QString &path);
+    void pruneRecentFiles();
+    void updateRecentFilesMenu();
+    void openFile(const QString &path);
+    void applyTheme(bool dark);
 
     EditorWidget *m_editor = nullptr;
     FindReplaceDialog *m_findReplaceDialog = nullptr;
@@ -53,18 +70,29 @@ private:
     QSpinBox *m_sizeSpin = nullptr;
 
     QLabel *m_positionLabel = nullptr;
+    QLabel *m_wordCountLabel = nullptr;
+    QLabel *m_zoomLabel = nullptr;
     QLabel *m_formatLabel = nullptr;
 
     FileManager m_fileManager;
     DocumentValidator m_validator;
     QString m_currentPath;
 
+    static constexpr int kMaxRecentFiles = 8;
+    QStringList m_recentFiles;
+    bool m_darkTheme = false;
+    bool m_restoringSettings = false;
+    QString m_defaultStyleName;
+
     // File
     QAction *m_newAction = nullptr;
     QAction *m_openAction = nullptr;
     QAction *m_saveAction = nullptr;
     QAction *m_saveAsAction = nullptr;
+    QAction *m_exportPdfAction = nullptr;
     QAction *m_exitAction = nullptr;
+    QMenu *m_recentFilesMenu = nullptr;
+    QAction *m_clearRecentAction = nullptr;
     // Edit
     QAction *m_undoAction = nullptr;
     QAction *m_redoAction = nullptr;
@@ -87,6 +115,7 @@ private:
     QActionGroup *m_alignmentGroup = nullptr;
     // View
     QAction *m_wordWrapAction = nullptr;
+    QAction *m_themeAction = nullptr;
     QAction *m_zoomInAction = nullptr;
     QAction *m_zoomOutAction = nullptr;
     QAction *m_zoomResetAction = nullptr;

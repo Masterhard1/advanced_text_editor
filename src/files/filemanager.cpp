@@ -2,7 +2,11 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QMarginsF>
+#include <QPageLayout>
+#include <QPrinter>
 #include <QSaveFile>
+#include <QTextDocument>
 #include <QTextEdit>
 
 FileManager::Format FileManager::formatForPath(const QString &path)
@@ -100,4 +104,26 @@ bool FileManager::save(const QString &path, QTextEdit *editor, QString *errorMes
 
     editor->document()->setModified(false);
     return true;
+}
+
+QString FileManager::exportPdf(const QTextDocument *document, const QString &path,
+                               QString *errorMessage) const
+{
+    QString targetPath = path;
+    if (!targetPath.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive))
+        targetPath += QStringLiteral(".pdf");
+
+    QPrinter printer(QPrinter::HighResolution);
+    printer.setOutputFormat(QPrinter::PdfFormat);
+    printer.setOutputFileName(targetPath);
+    printer.setPageSize(QPageSize(QPageSize::A4));
+    printer.setPageMargins(QMarginsF(20, 20, 20, 20), QPageLayout::Millimeter);
+
+    if (!document->print(&printer)) {
+        if (errorMessage)
+            *errorMessage = QStringLiteral("Не удалось экспортировать документ в PDF.");
+        return QString();
+    }
+
+    return targetPath;
 }

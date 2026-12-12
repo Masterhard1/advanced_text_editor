@@ -3,6 +3,7 @@
 #include <QFont>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QWheelEvent>
 
 EditorWidget::EditorWidget(QWidget *parent)
     : QTextEdit(parent)
@@ -22,6 +23,11 @@ int EditorWidget::cursorColumn() const
     return textCursor().columnNumber() + 1;
 }
 
+int EditorWidget::zoomPercent() const
+{
+    return m_zoomPercent;
+}
+
 void EditorWidget::setWordWrapMode(bool enabled)
 {
     setLineWrapMode(enabled ? QTextEdit::WidgetWidth : QTextEdit::NoWrap);
@@ -29,27 +35,46 @@ void EditorWidget::setWordWrapMode(bool enabled)
 
 void EditorWidget::zoomIn()
 {
-    changeFontSize(+1);
+    setZoomPercent(m_zoomPercent + kZoomStepPercent);
 }
 
 void EditorWidget::zoomOut()
 {
-    changeFontSize(-1);
+    setZoomPercent(m_zoomPercent - kZoomStepPercent);
 }
 
 void EditorWidget::resetZoom()
 {
-    setFontSize(kDefaultFontSize);
+    setZoomPercent(100);
+}
+
+void EditorWidget::setZoomPercent(int percent)
+{
+    percent = qBound(kMinZoomPercent, percent, kMaxZoomPercent);
+    if (percent == m_zoomPercent)
+        return;
+
+    m_zoomPercent = percent;
+    setFontSize(kDefaultFontSize * percent / 100);
+    emit zoomChanged(m_zoomPercent);
+}
+
+void EditorWidget::wheelEvent(QWheelEvent *event)
+{
+    if (event->modifiers().testFlag(Qt::ControlModifier) && event->angleDelta().y() != 0) {
+        if (event->angleDelta().y() > 0)
+            zoomIn();
+        else
+            zoomOut();
+        event->accept();
+        return;
+    }
+    QTextEdit::wheelEvent(event);
 }
 
 void EditorWidget::applyDefaultFont()
 {
     setFontSize(kDefaultFontSize);
-}
-
-void EditorWidget::changeFontSize(int delta)
-{
-    setFontSize(font().pointSize() + delta);
 }
 
 void EditorWidget::setFontSize(int pointSize)

@@ -1,6 +1,7 @@
 #include "ui/mainwindow.h"
 
 #include <QActionGroup>
+#include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QFileDialog>
@@ -9,12 +10,18 @@
 #include <QFontComboBox>
 #include <QKeySequence>
 #include <QLabel>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPalette>
+#include <QSettings>
 #include <QSpinBox>
 #include <QStatusBar>
+#include <QStyleFactory>
 #include <QTextDocument>
 #include <QToolBar>
+
+#include <algorithm>
 
 #include "editor/editorwidget.h"
 #include "formatting/formatcontroller.h"
@@ -24,6 +31,10 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
     resize(1024, 768);
+
+    // Запоминаем системный стиль до применения темы, чтобы светлая тема
+    // могла вернуть его обратно.
+    m_defaultStyleName = QApplication::style()->objectName();
 
     m_editor = new EditorWidget(this);
     setCentralWidget(m_editor);
@@ -37,10 +48,15 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_openAction, &QAction::triggered, this, &MainWindow::onOpen);
     connect(m_saveAction, &QAction::triggered, this, &MainWindow::onSave);
     connect(m_saveAsAction, &QAction::triggered, this, &MainWindow::onSaveAs);
+    connect(m_exportPdfAction, &QAction::triggered, this, &MainWindow::onExportPdf);
     connect(m_exitAction, &QAction::triggered, this, &MainWindow::onExit);
     connect(m_findReplaceAction, &QAction::triggered, this, &MainWindow::onFindReplace);
     connect(m_editor->document(), &QTextDocument::modificationChanged,
             this, &MainWindow::onModificationChanged);
+    connect(m_editor->document(), &QTextDocument::contentsChanged,
+            this, &MainWindow::updateWordCount);
+    connect(m_editor, &EditorWidget::zoomChanged,
+            this, &MainWindow::onZoomChanged);
 
     connect(m_editor, &QTextEdit::cursorPositionChanged,
             this, &MainWindow::onCursorChanged);
@@ -79,9 +95,24 @@ MainWindow::MainWindow(QWidget *parent)
     m_formatController->setColorAction(m_textColorAction);
 
     connect(m_wordWrapAction, &QAction::toggled, m_editor, &EditorWidget::setWordWrapMode);
+    connect(m_wordWrapAction, &QAction::toggled, this, [this](bool) {
+        if (m_restoringSettings)
+            return;
+        QSettings settings;
+        settings.setValue(QStringLiteral("view/wordWrap"), m_wordWrapAction->isChecked());
+    });
+    connect(m_themeAction, &QAction::toggled, this, &MainWindow::onThemeToggled);
     connect(m_zoomInAction, &QAction::triggered, m_editor, &EditorWidget::zoomIn);
     connect(m_zoomOutAction, &QAction::triggered, m_editor, &EditorWidget::zoomOut);
     connect(m_zoomResetAction, &QAction::triggered, m_editor, &EditorWidget::resetZoom);
+
+    connect(m_recentFilesMenu, &QMenu::aboutToShow, this, [this]() {
+        pruneRecentFiles();
+        updateRecentFilesMenu();
+    });
+    connect(m_clearRecentAction, &QAction::triggered, this, &MainWindow::onClearRecentFiles);
+
+    loadSettings();
 
     updateTitle();
     updateFormatLabel();
@@ -102,7 +133,11 @@ void MainWindow::createActions()
     m_saveAsAction = new QAction(tr("Сохранить как"), this);
     m_saveAsAction->setShortcut(QKeySequence::SaveAs);
 
+    m_exportPdfAction = new QAction(tr("Экспорт в PDF..."), this);
+
     m_exitAction = new QAction(tr("Выход"), this);
+
+    m_clearRecentAction = new QAction(tr("Очистить список"), this);
 
     m_undoAction = new QAction(tr("Отменить"), this);
     m_undoAction->setShortcut(QKeySequence::Undo);
@@ -159,14 +194,18 @@ void MainWindow::createActions()
     m_wordWrapAction->setCheckable(true);
     m_wordWrapAction->setChecked(true);
 
+    m_themeAction = new QAction(tr("Тёмная тема"), this);
+    m_themeAction->setCheckable(true);
+
     m_zoomInAction = new QAction(tr("Увеличить"), this);
-    m_zoomInAction->setShortcut(QKeySequence::ZoomIn);
+    m_zoomInAction->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Equal),
+                                  QKeySequence(Qt::CTRL | Qt::Key_Plus)});
 
     m_zoomOutAction = new QAction(tr("Уменьшить"), this);
-    m_zoomOutAction->setShortcut(QKeySequence::ZoomOut);
+    m_zoomOutAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Minus));
 
     m_zoomResetAction = new QAction(tr("Сбросить масштаб"), this);
-    m_zoomResetAction->setShortcut(QKeySequence("Ctrl+0"));
+    m_zoomResetAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
 }
 
 void MainWindow::createMenus()
@@ -176,6 +215,10 @@ void MainWindow::createMenus()
     fileMenu->addAction(m_openAction);
     fileMenu->addAction(m_saveAction);
     fileMenu->addAction(m_saveAsAction);
+    fileMenu->addAction(m_exportPdfAction);
+    fileMenu->addSeparator();
+    m_recentFilesMenu = fileMenu->addMenu(tr("Недавние файлы"));
+    fileMenu->addAction(m_clearRecentAction);
     fileMenu->addSeparator();
     fileMenu->addAction(m_exitAction);
 
@@ -208,6 +251,7 @@ void MainWindow::createMenus()
 
     QMenu *viewMenu = menuBar()->addMenu(tr("Вид"));
     viewMenu->addAction(m_wordWrapAction);
+    viewMenu->addAction(m_themeAction);
     viewMenu->addSeparator();
     viewMenu->addAction(m_zoomInAction);
     viewMenu->addAction(m_zoomOutAction);
@@ -263,15 +307,50 @@ void MainWindow::createStatusBar()
     m_positionLabel = new QLabel(this);
     statusBar()->addWidget(m_positionLabel);
 
+    m_wordCountLabel = new QLabel(this);
+    statusBar()->addWidget(m_wordCountLabel);
+
+    m_zoomLabel = new QLabel(this);
+    statusBar()->addPermanentWidget(m_zoomLabel);
+
     m_formatLabel = new QLabel(tr("TXT, UTF-8"), this);
     statusBar()->addPermanentWidget(m_formatLabel);
+
+    updateZoomLabel(m_editor->zoomPercent());
+    updateWordCount();
 }
 
 void MainWindow::onCursorChanged()
 {
-    m_positionLabel->setText(tr("Стр: %1, Стлб: %2")
+    m_positionLabel->setText(tr("Стр: %1, Стб: %2")
                                  .arg(m_editor->cursorLine())
                                  .arg(m_editor->cursorColumn()));
+}
+
+void MainWindow::updateWordCount()
+{
+    const QString text = m_editor->toPlainText();
+    int words = 0;
+    bool inWord = false;
+    for (const QChar ch : text) {
+        if (ch.isSpace()) {
+            inWord = false;
+        } else if (!inWord) {
+            ++words;
+            inWord = true;
+        }
+    }
+    m_wordCountLabel->setText(tr("Слов: %1, Символов: %2").arg(words).arg(text.length()));
+}
+
+void MainWindow::onZoomChanged(int percent)
+{
+    updateZoomLabel(percent);
+}
+
+void MainWindow::updateZoomLabel(int percent)
+{
+    m_zoomLabel->setText(tr("Масштаб: %1%").arg(percent));
 }
 
 bool MainWindow::confirmUnsavedChanges()
@@ -314,6 +393,11 @@ void MainWindow::onOpen()
     if (path.isEmpty())
         return;
 
+    openFile(path);
+}
+
+void MainWindow::openFile(const QString &path)
+{
     const DocumentValidator::Result validation = m_validator.validateFile(path);
     if (validation.status != DocumentValidator::Status::Ok) {
         QMessageBox::warning(this, tr("Ошибка открытия файла"),
@@ -328,6 +412,7 @@ void MainWindow::onOpen()
     }
 
     m_currentPath = path;
+    addRecentFile(path);
     updateTitle();
     updateFormatLabel();
 }
@@ -361,8 +446,27 @@ void MainWindow::onSaveAs()
     }
 
     m_currentPath = path;
+    addRecentFile(path);
     updateTitle();
     updateFormatLabel();
+}
+
+void MainWindow::onExportPdf()
+{
+    const QString path = QFileDialog::getSaveFileName(this, tr("Экспорт в PDF"),
+                                                      m_currentPath, tr("Документ PDF (*.pdf)"));
+    if (path.isEmpty())
+        return;
+
+    QString errorMessage;
+    const QString targetPath = m_fileManager.exportPdf(m_editor->document(), path, &errorMessage);
+    if (targetPath.isEmpty()) {
+        QMessageBox::critical(this, tr("Ошибка экспорта в PDF"), errorMessage);
+        return;
+    }
+
+    QMessageBox::information(this, tr("Экспорт в PDF"),
+                             tr("Документ экспортирован в PDF:\n%1").arg(targetPath));
 }
 
 void MainWindow::onExit()
@@ -381,6 +485,152 @@ void MainWindow::onFindReplace()
     m_findReplaceDialog->activateWindow();
 }
 
+void MainWindow::onThemeToggled(bool dark)
+{
+    m_darkTheme = dark;
+    applyTheme(dark);
+
+    if (m_restoringSettings)
+        return;
+    QSettings settings;
+    settings.setValue(QStringLiteral("view/darkTheme"), dark);
+}
+
+void MainWindow::applyTheme(bool dark)
+{
+    // Тёмная тема использует стиль Fusion: он целиком опирается на палитру,
+    // поэтому меню, всплывающие списки и скроллбары тоже темнеют (родной
+    // стиль Windows игнорирует большую часть палитры).
+    if (dark) {
+        if (QApplication::style()->objectName() != QLatin1String("fusion")) {
+            if (auto *fusionStyle = QStyleFactory::create(QStringLiteral("Fusion")))
+                QApplication::setStyle(fusionStyle);
+        }
+    } else if (!m_defaultStyleName.isEmpty()
+               && QApplication::style()->objectName() != m_defaultStyleName) {
+        if (auto *defaultStyle = QStyleFactory::create(m_defaultStyleName))
+            QApplication::setStyle(defaultStyle);
+    }
+
+    QPalette palette;
+    if (dark) {
+        palette.setColor(QPalette::Window, QColor(53, 53, 53));
+        palette.setColor(QPalette::WindowText, Qt::white);
+        palette.setColor(QPalette::Base, QColor(35, 35, 35));
+        palette.setColor(QPalette::AlternateBase, QColor(53, 53, 53));
+        palette.setColor(QPalette::ToolTipBase, QColor(53, 53, 53));
+        palette.setColor(QPalette::ToolTipText, Qt::white);
+        palette.setColor(QPalette::Text, Qt::white);
+        palette.setColor(QPalette::Button, QColor(53, 53, 53));
+        palette.setColor(QPalette::ButtonText, Qt::white);
+        palette.setColor(QPalette::BrightText, Qt::red);
+        palette.setColor(QPalette::Link, QColor(42, 130, 218));
+        palette.setColor(QPalette::Highlight, QColor(42, 130, 218));
+        palette.setColor(QPalette::HighlightedText, Qt::white);
+        palette.setColor(QPalette::PlaceholderText, QColor(128, 128, 128));
+        palette.setColor(QPalette::Disabled, QPalette::WindowText, QColor(128, 128, 128));
+        palette.setColor(QPalette::Disabled, QPalette::Text, QColor(128, 128, 128));
+        palette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(128, 128, 128));
+    } else {
+        palette = style()->standardPalette();
+    }
+    QApplication::setPalette(palette);
+}
+
+void MainWindow::loadSettings()
+{
+    QSettings settings;
+    m_restoringSettings = true;
+
+    const QByteArray geometry = settings.value(QStringLiteral("window/geometry")).toByteArray();
+    if (!geometry.isEmpty())
+        restoreGeometry(geometry);
+
+    m_wordWrapAction->setChecked(settings.value(QStringLiteral("view/wordWrap"), true).toBool());
+    m_themeAction->setChecked(settings.value(QStringLiteral("view/darkTheme"), false).toBool());
+    m_recentFiles = settings.value(QStringLiteral("files/recentFiles")).toStringList();
+
+    m_restoringSettings = false;
+
+    pruneRecentFiles();
+    updateRecentFilesMenu();
+}
+
+void MainWindow::saveSettings()
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
+    settings.setValue(QStringLiteral("view/wordWrap"), m_wordWrapAction->isChecked());
+    settings.setValue(QStringLiteral("view/darkTheme"), m_darkTheme);
+    settings.setValue(QStringLiteral("files/recentFiles"), m_recentFiles);
+}
+
+void MainWindow::addRecentFile(const QString &path)
+{
+    m_recentFiles.removeAll(path);
+    m_recentFiles.prepend(path);
+    while (m_recentFiles.size() > kMaxRecentFiles)
+        m_recentFiles.removeLast();
+
+    updateRecentFilesMenu();
+
+    if (m_restoringSettings)
+        return;
+    saveSettings();
+}
+
+void MainWindow::pruneRecentFiles()
+{
+    m_recentFiles.erase(std::remove_if(m_recentFiles.begin(), m_recentFiles.end(),
+                                       [](const QString &path) {
+                                           return !QFileInfo(path).isFile();
+                                       }),
+                        m_recentFiles.end());
+}
+
+void MainWindow::updateRecentFilesMenu()
+{
+    m_recentFilesMenu->clear();
+
+    if (m_recentFiles.isEmpty()) {
+        QAction *emptyAction = m_recentFilesMenu->addAction(tr("Список пуст"));
+        emptyAction->setEnabled(false);
+        m_clearRecentAction->setEnabled(false);
+        return;
+    }
+
+    m_clearRecentAction->setEnabled(true);
+    for (const QString &path : m_recentFiles) {
+        QAction *action = m_recentFilesMenu->addAction(QFileInfo(path).fileName());
+        action->setToolTip(path);
+        action->setData(path);
+        connect(action, &QAction::triggered, this, &MainWindow::onOpenRecent);
+    }
+}
+
+void MainWindow::onOpenRecent()
+{
+    QAction *action = qobject_cast<QAction *>(sender());
+    if (!action)
+        return;
+
+    if (!confirmUnsavedChanges())
+        return;
+
+    openFile(action->data().toString());
+}
+
+void MainWindow::onClearRecentFiles()
+{
+    m_recentFiles.clear();
+    updateRecentFilesMenu();
+
+    if (m_restoringSettings)
+        return;
+    QSettings settings;
+    settings.setValue(QStringLiteral("files/recentFiles"), m_recentFiles);
+}
+
 void MainWindow::onModificationChanged(bool)
 {
     updateTitle();
@@ -388,10 +638,12 @@ void MainWindow::onModificationChanged(bool)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    if (confirmUnsavedChanges())
+    if (confirmUnsavedChanges()) {
+        saveSettings();
         event->accept();
-    else
+    } else {
         event->ignore();
+    }
 }
 
 void MainWindow::updateTitle()
