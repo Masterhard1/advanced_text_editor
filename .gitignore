@@ -1,0 +1,11 @@
+﻿build/
+builds/
+*.exe
+*.dll
+*.obj
+*.o
+*.zip
+*.log
+temp/
+.vs/
+.vscode/
