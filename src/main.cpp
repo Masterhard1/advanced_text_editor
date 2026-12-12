@@ -256,7 +256,7 @@ int runSelfTest()
         settings.sync();
     }
 
-    // --- v1.1: горячие клавиши зума Ctrl+= / Ctrl+Plus, Ctrl+-, Ctrl+0 ---
+    // --- v1.1: горячие клавиши зума Ctrl+, Ctrl+-, Ctrl+0 ---
     {
         MainWindow window;
         EditorWidget *editor = window.findChild<EditorWidget *>();
@@ -275,12 +275,16 @@ int runSelfTest()
         QAction *zoomReset = findAction(QStringLiteral("Сбросить масштаб"));
         check(zoomIn && zoomOut && zoomReset, QStringLiteral("зум: действия найдены"));
 
-        check(zoomIn->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_Equal))
-                  && zoomIn->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_Plus)),
-              QStringLiteral("хоткеи: «Увеличить» = Ctrl+= / Ctrl+Plus"));
+        check(zoomIn->shortcuts().size() == 1
+                  && zoomIn->shortcuts().at(0) == QKeySequence(Qt::CTRL | Qt::Key_Plus),
+              QStringLiteral("хоткеи: «Увеличить» = Ctrl+ (Ctrl+Plus)"));
         check(zoomOut->shortcuts().size() == 1
                   && zoomOut->shortcuts().at(0) == QKeySequence(Qt::CTRL | Qt::Key_Minus),
               QStringLiteral("хоткеи: «Уменьшить» = Ctrl+-"));
+        printf("      menu hints: zoomIn=%s zoomOut=%s zoomReset=%s\n",
+               qUtf8Printable(zoomIn->shortcut().toString(QKeySequence::NativeText)),
+               qUtf8Printable(zoomOut->shortcut().toString(QKeySequence::NativeText)),
+               qUtf8Printable(zoomReset->shortcut().toString(QKeySequence::NativeText)));
         check(zoomReset->shortcuts().size() == 1
                   && zoomReset->shortcuts().at(0) == QKeySequence(Qt::CTRL | Qt::Key_0),
               QStringLiteral("хоткеи: «Сбросить масштаб» = Ctrl+0"));

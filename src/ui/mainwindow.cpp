@@ -198,8 +198,9 @@ void MainWindow::createActions()
     m_themeAction->setCheckable(true);
 
     m_zoomInAction = new QAction(tr("Увеличить"), this);
-    m_zoomInAction->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Equal),
-                                  QKeySequence(Qt::CTRL | Qt::Key_Plus)});
+    // Строка "Ctrl+" парсится Qt в пустую последовательность, поэтому хоткей
+    // задается явной комбинацией Ctrl + Plus.
+    m_zoomInAction->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus)});
 
     m_zoomOutAction = new QAction(tr("Уменьшить"), this);
     m_zoomOutAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Minus));
