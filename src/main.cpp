@@ -30,9 +30,9 @@
 #include "validation/documentvalidator.h"
 
 #ifdef Q_OS_WIN
-// A WIN32-subsystem binary gets no stdio when launched without a console
-// (e.g. from Explorer); attach the parent console only in that case so
-// redirected output from a shell is never discarded.
+// При запуске без консоли (например, из Проводника) приложение подсистемы WIN32
+// не получает stdio; подключаем консоль родителя только в этом случае,
+// чтобы перенаправленный вывод из оболочки не терялся.
 static void attachParentConsole()
 {
     if (_isatty(_fileno(stdout)))
@@ -205,9 +205,6 @@ int runSelfTest()
         const QByteArray pdfBytes = readBytes(targetPath);
         check(pdfBytes.left(5) == QByteArray("%PDF-"),
               QStringLiteral("pdf: файл начинается с заголовка %PDF"));
-
-        // QPdfDocument в этой сборке Qt отсутствует — считаем страницы прямым
-        // поиском объектов «/Type /Page» (без «/Type /Pages»).
         int pageCount = 0;
         int pos = 0;
         while ((pos = pdfBytes.indexOf("/Type /Page", pos)) != -1) {
@@ -221,11 +218,14 @@ int runSelfTest()
 
     // --- v1.1: тёмная тема на стиле Fusion и возврат к родному стилю ---
     {
+        // Действие ищем по подписи; при отсутствии блока темы не выполняем —
+        // безусловный trigger() по нулевому указателю привёл бы к SIGSEGV.
         QSettings settings;
         const bool savedDark = settings.value(QStringLiteral("view/darkTheme"), false).toBool();
         const QString initialStyle = QApplication::style()->objectName();
 
         MainWindow window;
+
         QAction *themeAction = nullptr;
         for (QAction *action : window.findChildren<QAction *>()) {
             if (action->text() == QStringLiteral("Тёмная тема")) {
@@ -235,23 +235,25 @@ int runSelfTest()
         }
         check(themeAction != nullptr, QStringLiteral("тема: действие «Тёмная тема» найдено"));
 
-        if (themeAction && themeAction->isChecked())
-            themeAction->trigger(); // нормализация в светлое состояние
+        if (themeAction) {
+            if (themeAction->isChecked())
+                themeAction->trigger(); // нормализация в светлое состояние
 
-        themeAction->trigger(); // -> dark
-        check(QApplication::style()->objectName() == QLatin1String("fusion"),
-              QStringLiteral("тема: тёмная тема включает стиль Fusion"));
-        check(QApplication::palette().window().color() == QColor(53, 53, 53),
-              QStringLiteral("тема: палитра Window = 53/53/53"));
+            themeAction->trigger(); // -> тёмная тема
+            check(QApplication::style()->objectName() == QLatin1String("fusion"),
+                  QStringLiteral("тема: тёмная тема включает стиль Fusion"));
+            check(QApplication::palette().window().color() == QColor(53, 53, 53),
+                  QStringLiteral("тема: палитра Window = 53/53/53"));
 
-        themeAction->trigger(); // -> light
-        check(QApplication::style()->objectName() == initialStyle,
-              QStringLiteral("тема: светлый режим восстанавливает исходный стиль"));
-        check(QApplication::palette().window().color() != QColor(53, 53, 53),
-              QStringLiteral("тема: тёмная палитра снята"));
+            themeAction->trigger(); // -> светлая тема
+            check(QApplication::style()->objectName() == initialStyle,
+                  QStringLiteral("тема: светлый режим восстанавливает исходный стиль"));
+            check(QApplication::palette().window().color() != QColor(53, 53, 53),
+                  QStringLiteral("тема: тёмная палитра снята"));
 
-        if (themeAction->isChecked() != savedDark)
-            themeAction->trigger();
+            if (themeAction->isChecked() != savedDark)
+                themeAction->trigger();
+        }
         settings.setValue(QStringLiteral("view/darkTheme"), savedDark);
         settings.sync();
     }
@@ -264,7 +266,8 @@ int runSelfTest()
 
         auto findAction = [&window](const QString &text) -> QAction * {
             for (QAction *action : window.findChildren<QAction *>()) {
-                if (action->text() == text)
+                // Подпись хоткея отделена табуляцией — сравниваем только название.
+                if (action->text().section(QLatin1Char('\t'), 0, 0) == text)
                     return action;
             }
             return nullptr;
@@ -275,6 +278,11 @@ int runSelfTest()
         QAction *zoomReset = findAction(QStringLiteral("Сбросить масштаб"));
         check(zoomIn && zoomOut && zoomReset, QStringLiteral("зум: действия найдены"));
 
+        // Подписи содержат «\t» перед хоткеем: в меню Qt не добавляет вторую подпись.
+        check(zoomIn->text() == QStringLiteral("Увеличить\tCtrl+")
+                  && zoomOut->text() == QStringLiteral("Уменьшить\tCtrl-")
+                  && zoomReset->text() == QStringLiteral("Сбросить масштаб\tCtrl+0"),
+              QStringLiteral("хоткеи: подписи Ctrl+ / Ctrl- / Ctrl+0"));
         check(zoomIn->shortcuts().size() == 1
                   && zoomIn->shortcuts().at(0) == QKeySequence(Qt::CTRL | Qt::Key_Plus),
               QStringLiteral("хоткеи: «Увеличить» = Ctrl+ (Ctrl+Plus)"));

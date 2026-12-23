@@ -40,6 +40,10 @@ QString FileManager::formatDisplayName(Format format)
 
 void FileManager::newDocument(QTextEdit *editor) const
 {
+    // clear()/setPlainText() не сбрасывают историю отмены — без этого Ctrl+Z
+    // вернул бы текст предыдущего документа.
+    editor->document()->setUndoRedoEnabled(false);
+    editor->document()->setUndoRedoEnabled(true);
     editor->clear();
     editor->document()->setModified(false);
 }
@@ -66,6 +70,8 @@ bool FileManager::open(const QString &path, QTextEdit *editor, QString *errorMes
         editor->setPlainText(normalized);
     }
 
+    editor->document()->setUndoRedoEnabled(false);
+    editor->document()->setUndoRedoEnabled(true);
     editor->document()->setModified(false);
     return true;
 }
@@ -119,8 +125,8 @@ QString FileManager::exportPdf(const QTextDocument *document, const QString &pat
     printer.setPageSize(QPageSize(QPageSize::A4));
     printer.setPageMargins(QMarginsF(20, 20, 20, 20), QPageLayout::Millimeter);
 
-    // В Qt6 QTextDocument::print() возвращает void — успехом считаем
-    // появления непустого файла с PDF-заголовком.
+    // В Qt6 QTextDocument::print() ничего не возвращает, поэтому успехом
+    // считаем наличие непустого файла.
     document->print(&printer);
 
     const QFileInfo info(targetPath);

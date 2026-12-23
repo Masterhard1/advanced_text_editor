@@ -84,7 +84,7 @@ private:
     bool m_restoringSettings = false;
     QString m_defaultStyleName;
 
-    // File
+    // Файл
     QAction *m_newAction = nullptr;
     QAction *m_openAction = nullptr;
     QAction *m_saveAction = nullptr;
@@ -93,7 +93,7 @@ private:
     QAction *m_exitAction = nullptr;
     QMenu *m_recentFilesMenu = nullptr;
     QAction *m_clearRecentAction = nullptr;
-    // Edit
+    // Правка
     QAction *m_undoAction = nullptr;
     QAction *m_redoAction = nullptr;
     QAction *m_cutAction = nullptr;
@@ -101,7 +101,7 @@ private:
     QAction *m_pasteAction = nullptr;
     QAction *m_selectAllAction = nullptr;
     QAction *m_findReplaceAction = nullptr;
-    // Format
+    // Формат
     QAction *m_fontAction = nullptr;
     QAction *m_sizeAction = nullptr;
     QAction *m_boldAction = nullptr;
@@ -113,7 +113,7 @@ private:
     QAction *m_alignRightAction = nullptr;
     QAction *m_alignJustifyAction = nullptr;
     QActionGroup *m_alignmentGroup = nullptr;
-    // View
+    // Вид
     QAction *m_wordWrapAction = nullptr;
     QAction *m_themeAction = nullptr;
     QAction *m_zoomInAction = nullptr;

@@ -32,8 +32,7 @@ MainWindow::MainWindow(QWidget *parent)
 {
     resize(1024, 768);
 
-    // Запоминаем системный стиль до применения темы, чтобы светлая тема
-    // могла вернуть его обратно.
+    // Стиль запоминается до применения темы, чтобы светлая тема вернула его обратно.
     m_defaultStyleName = QApplication::style()->objectName();
 
     m_editor = new EditorWidget(this);
@@ -144,7 +143,14 @@ void MainWindow::createActions()
     m_undoAction->setEnabled(false);
 
     m_redoAction = new QAction(tr("Повторить"), this);
-    m_redoAction->setShortcuts({QKeySequence("Ctrl+Y"), QKeySequence::Redo});
+    // На Windows QKeySequence::Redo уже означает Ctrl+Y — явный дубликат не добавляем.
+    {
+        QList<QKeySequence> redoShortcuts{QKeySequence::Redo};
+        const QKeySequence ctrlY(QStringLiteral("Ctrl+Y"));
+        if (!redoShortcuts.contains(ctrlY))
+            redoShortcuts.prepend(ctrlY);
+        m_redoAction->setShortcuts(redoShortcuts);
+    }
     m_redoAction->setEnabled(false);
 
     m_cutAction = new QAction(tr("Вырезать"), this);
@@ -197,15 +203,16 @@ void MainWindow::createActions()
     m_themeAction = new QAction(tr("Тёмная тема"), this);
     m_themeAction->setCheckable(true);
 
-    m_zoomInAction = new QAction(tr("Увеличить"), this);
-    // Строка "Ctrl+" парсится Qt в пустую последовательность, поэтому хоткей
-    // задается явной комбинацией Ctrl + Plus.
+    // Подпись «Ctrl+» задаётся в тексте действия: Qt печатает Ctrl+Plus как «Ctrl++».
+    m_zoomInAction = new QAction(tr("Увеличить\tCtrl+"), this);
+    // Строка "Ctrl+" парсится Qt в пустую последовательность, поэтому комбинация
+    // задаётся явно; Key_Plus также срабатывает на основном ряду (Ctrl+Shift+=).
     m_zoomInAction->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus)});
 
-    m_zoomOutAction = new QAction(tr("Уменьшить"), this);
+    m_zoomOutAction = new QAction(tr("Уменьшить\tCtrl-"), this);
     m_zoomOutAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Minus));
 
-    m_zoomResetAction = new QAction(tr("Сбросить масштаб"), this);
+    m_zoomResetAction = new QAction(tr("Сбросить масштаб\tCtrl+0"), this);
     m_zoomResetAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
 }
 

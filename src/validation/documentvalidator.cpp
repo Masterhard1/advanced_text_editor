@@ -29,10 +29,21 @@ bool isValidUtf8(const QByteArray &data)
         }
         if (i + extra >= size)
             return false;
+        // Декодируем код-поинт и отсекаем overlong-кодировки, суррогаты
+        // UTF-16 и значения за пределами U+10FFFF — формально корректная
+        // структура байтов с таким содержимым всё равно считается ошибкой.
+        uint cp = b & (0x3F >> extra);
         for (int k = 1; k <= extra; ++k) {
             if ((bytes[i + k] & 0xC0) != 0x80)
                 return false;
+            cp = (cp << 6) | (bytes[i + k] & 0x3F);
         }
+        if ((extra == 1 && cp < 0x80)
+                || (extra == 2 && cp < 0x800)
+                || (extra == 3 && (cp < 0x10000
+                                   || (cp >= 0xD800 && cp <= 0xDFFF)
+                                   || cp > 0x10FFFF)))
+            return false;
         i += extra + 1;
     }
     return true;
